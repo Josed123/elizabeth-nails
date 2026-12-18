@@ -10,7 +10,16 @@ exports.handler = async function (event) {
       headers,
       body: JSON.stringify(data)
     };
-  }
+}
+
+// Temporary configuration health check
+if (event.httpMethod === "GET") {
+  return respond(200, {
+    success: true,
+    appsScriptUrlConfigured: Boolean(process.env.APPS_SCRIPT_URL),
+    websiteSecretConfigured: Boolean(process.env.WEBSITE_INTAKE_SECRET)
+  });
+}
 
   if (event.httpMethod !== "POST") {
     return respond(405, {

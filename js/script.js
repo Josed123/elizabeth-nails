@@ -501,19 +501,17 @@ nailPhoto.addEventListener("change", function () {
     if (!file) return;
 
     const allowedTypes = ["image/jpeg", "image/png"];
-
     const allowedExtension = /\.(jpg|jpeg|png)$/i.test(file.name);
 
     if (!allowedTypes.includes(file.type) || !allowedExtension) {
-
         nailPhoto.setCustomValidity(
             currentLanguage === "en"
                 ? "Please select a JPG or PNG image."
                 : "Por favor, selecciona una imagen JPG o PNG."
         );
+    }
 
 });
-
 
 // ========================================
 // SECURE APPOINTMENT FORM SUBMISSION

@@ -512,24 +512,119 @@ nailPhoto.addEventListener("change", function () {
                 : "Por favor, selecciona una imagen JPG o PNG."
         );
 
-    } else if (file.size > 10 * 1024 * 1024) {
-
-        nailPhoto.setCustomValidity(
-            currentLanguage === "en"
-                ? "Your photo must be smaller than 10 MB."
-                : "Tu foto debe pesar menos de 10 MB."
-        );
-
-    }
-
 });
 
-// Validate appointment before submission
-appointmentForm.addEventListener("submit", function (event) {
+
+// ========================================
+// SECURE APPOINTMENT FORM SUBMISSION
+// ========================================
+
+function optimizeAppointmentPhoto(file) {
+    return new Promise(function (resolve, reject) {
+        const reader = new FileReader();
+
+        reader.onload = function () {
+            const image = new Image();
+
+            image.onload = function () {
+                const maxDimension = 1800;
+                const scale = Math.min(
+                    1,
+                    maxDimension / Math.max(image.width, image.height)
+                );
+
+                const canvas = document.createElement("canvas");
+                canvas.width = Math.round(image.width * scale);
+                canvas.height = Math.round(image.height * scale);
+
+                const context = canvas.getContext("2d");
+                context.drawImage(
+                    image, 0, 0, canvas.width, canvas.height
+                );
+
+                let quality = 0.82;
+
+                function compress() {
+                    canvas.toBlob(function (blob) {
+                        if (!blob) {
+                            reject(new Error("Photo optimization failed."));
+                            return;
+                        }
+
+                        if (blob.size > 4 * 1024 * 1024 && quality > 0.55) {
+                            quality -= 0.08;
+                            compress();
+                            return;
+                        }
+
+                        if (blob.size > 4 * 1024 * 1024) {
+                            reject(new Error(
+                                "Please choose a smaller photo."
+                            ));
+                            return;
+                        }
+
+                        const base64Reader = new FileReader();
+
+                        base64Reader.onload = function () {
+                            resolve({
+                                photoData: base64Reader.result.split(",")[1],
+                                photoName: file.name.replace(/\.[^.]+$/, "") + ".jpg",
+                                photoType: "image/jpeg"
+                            });
+                        };
+
+                        base64Reader.onerror = function () {
+                            reject(new Error("Could not prepare your photo."));
+                        };
+
+                        base64Reader.readAsDataURL(blob);
+
+                    }, "image/jpeg", quality);
+                }
+
+                compress();
+            };
+
+            image.onerror = function () {
+                reject(new Error("Could not read the selected photo."));
+            };
+
+            image.src = reader.result;
+        };
+
+        reader.onerror = function () {
+            reject(new Error("Could not load the selected photo."));
+        };
+
+        reader.readAsDataURL(file);
+    });
+}
+
+
+// Display submission feedback
+let submissionMessage = document.getElementById(
+    "appointment-submission-message"
+);
+
+if (!submissionMessage) {
+    submissionMessage = document.createElement("p");
+    submissionMessage.id = "appointment-submission-message";
+    submissionMessage.setAttribute("role", "status");
+    submissionMessage.setAttribute("aria-live", "polite");
+    submissionMessage.style.marginTop = "16px";
+    submissionMessage.style.textAlign = "center";
+
+    appointmentForm.appendChild(submissionMessage);
+}
+
+
+// Submit appointment request
+appointmentForm.addEventListener("submit", async function (event) {
+    event.preventDefault();
 
     const selectedDate = appointmentDate.value;
     const selectedTime = appointmentTime.value;
-
     const now = new Date();
 
     const localToday = [
@@ -539,44 +634,129 @@ appointmentForm.addEventListener("submit", function (event) {
     ].join("-");
 
     dateDisplay.setCustomValidity("");
-
     appointmentTime.setCustomValidity("");
 
-    // Confirm a valid, non-past date
     if (!selectedDate || selectedDate < localToday) {
-
         dateDisplay.setCustomValidity(
             currentLanguage === "en"
                 ? "Please select a valid future date."
                 : "Por favor, selecciona una fecha futura válida."
         );
-
     }
 
-    // Confirm the selected time belongs to the selected date
     const validTime = Array.from(appointmentTime.options).some(
         option => option.value === selectedTime
     );
 
     if (!selectedTime || !validTime || appointmentTime.disabled) {
-
         appointmentTime.setCustomValidity(
             currentLanguage === "en"
                 ? "Please select an available appointment time."
                 : "Por favor, selecciona una hora disponible."
         );
-
     }
 
-    // Stop submission if any validation fails
     if (!appointmentForm.checkValidity()) {
-
-        event.preventDefault();
-
         appointmentForm.reportValidity();
-
+        return;
     }
 
+    const photoFile = nailPhoto.files[0];
+
+    if (!photoFile) {
+        nailPhoto.reportValidity();
+        return;
+    }
+
+    const submitButton = appointmentForm.querySelector(
+        'button[type="submit"]'
+    );
+
+    const originalButtonText = submitButton.textContent;
+
+    submitButton.disabled = true;
+    submitButton.textContent =
+        currentLanguage === "en" ? "SENDING..." : "ENVIANDO...";
+
+    submissionMessage.textContent =
+        currentLanguage === "en"
+            ? "Preparing your appointment request..."
+            : "Preparando tu solicitud de cita...";
+
+    submissionMessage.style.color = "#9a753b";
+
+    try {
+        const optimizedPhoto = await optimizeAppointmentPhoto(photoFile);
+
+        const requestData = {
+            customerName: document.getElementById("customer-name").value.trim(),
+            email: document.getElementById("customer-email").value.trim(),
+            phone: document.getElementById("customer-phone").value.trim(),
+            service: document.getElementById("requested-service").value,
+            preferredDate: selectedDate,
+            preferredTime: selectedTime,
+            existingProducts: document.getElementById("existing-products").value.trim(),
+            notes: document.getElementById("appointment-notes").value.trim(),
+            photoData: optimizedPhoto.photoData,
+            photoName: optimizedPhoto.photoName,
+            photoType: optimizedPhoto.photoType
+        };
+
+        submissionMessage.textContent =
+            currentLanguage === "en"
+                ? "Sending your request securely..."
+                : "Enviando tu solicitud de forma segura...";
+
+        const response = await fetch(
+            "/.netlify/functions/appointment-request",
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(requestData)
+            }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+            throw new Error(
+                result.message || "Your request could not be submitted."
+            );
+        }
+
+        submissionMessage.textContent =
+            currentLanguage === "en"
+                ? "Your request was submitted successfully! We will contact you to confirm availability."
+                : "¡Tu solicitud se envió correctamente! Nos comunicaremos contigo para confirmar la disponibilidad.";
+
+        submissionMessage.style.color = "#287a45";
+
+        appointmentForm.reset();
+
+        appointmentDate.value = "";
+        appointmentTime.innerHTML = "";
+        updateAvailableTimes();
+        updateDateDisplay();
+
+        setTimeout(function () {
+            window.location.href = "success.html";
+        }, 2500);
+
+    } catch (error) {
+        console.error("Appointment submission error:", error);
+
+        submissionMessage.textContent =
+            currentLanguage === "en"
+                ? "We could not submit your request. Please try again."
+                : "No pudimos enviar tu solicitud. Inténtalo de nuevo.";
+
+        submissionMessage.style.color = "#b42318";
+
+        submitButton.disabled = false;
+        submitButton.textContent = originalButtonText;
+    }
 });
 
 /* =================================

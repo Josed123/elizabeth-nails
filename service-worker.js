@@ -1,4 +1,4 @@
-const CACHE_NAME = "elizabeth-nails-v3";
+const CACHE_NAME = "elizabeth-nails-v4";
 
 const ASSETS_TO_CACHE = [
     "./",
